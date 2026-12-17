@@ -27,10 +27,53 @@ export interface StoreRecord {
   updatedAt: string;
 }
 
+export interface ClientProjection {
+  preco: number;
+  sobra: number;
+  investimentoDia: number;
+  dias: number;
+  custoConversa: number;
+  fechaDe10: number;
+  metaVendas: number;
+}
+
+export interface ClientActuals {
+  gastoReal: number;
+  visualizacoes: number;
+  assistiram75: number;
+  visitasPerfil: number;
+  cliques: number;
+  conversasReal: number;
+  responderam: number;
+  propostas: number;
+  vendasReal: number;
+  valorVendido: number;
+  fase1Status: string;
+  fase2Status: string;
+  fase3Status: string;
+  fase4Status: string;
+}
+
+export interface ClientAccount {
+  id: string;
+  name: string;
+  login: string;
+  passwordHash: string;
+  nicheName: string;
+  nicheRecordId?: string;
+  status: "Ativo" | "Pausado" | "Em implantação";
+  notes: string;
+  projection: ClientProjection;
+  actuals: ClientActuals;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface StoreData {
   adminPasswordHash: string;
   secrets: EncryptedSecrets;
   records: StoreRecord[];
+  clients?: ClientAccount[];
 }
 
 let pgPool: Pool | null = null;
@@ -113,6 +156,7 @@ function createDefaultStore(): StoreData {
       customPrompt: "",
     },
     records: [],
+    clients: [],
   };
 }
 
@@ -130,6 +174,7 @@ export async function initStore(): Promise<void> {
     const res = await pgPool.query("SELECT data FROM matrix3x_store WHERE id = 1");
     if (res.rows.length > 0) {
       cachedStore = res.rows[0].data as StoreData;
+      if (!Array.isArray(cachedStore.clients)) cachedStore.clients = [];
     } else {
       cachedStore = createDefaultStore();
       await pgPool.query("INSERT INTO matrix3x_store (id, data) VALUES (1, $1)", [cachedStore]);
@@ -156,6 +201,7 @@ export function loadStore(): StoreData {
     return cachedStore;
   }
   cachedStore = JSON.parse(fs.readFileSync(STORE_PATH, "utf8")) as StoreData;
+  if (!Array.isArray(cachedStore.clients)) cachedStore.clients = [];
   return cachedStore;
 }
 

@@ -15,6 +15,7 @@ import {
   verifyPassword,
   verifyToken,
   type AiProvider,
+  type ClientAccount,
 } from "./store";
 
 const app = express();
@@ -288,6 +289,186 @@ app.post("/actions", (req, res) => {
   }
 
   res.status(400).json({ ok: false, error: `Ação desconhecida: ${action}` });
+});
+
+/* ---------- SUPER ADMIN /3x: GESTÃO DE CLIENTES ---------- */
+function sanitizeClient(c: ClientAccount) {
+  const { passwordHash: _, ...safe } = c;
+  return safe;
+}
+
+app.get("/api/admin/clients", requireAdmin, (_req, res) => {
+  const store = loadStore();
+  const clients = (store.clients || []).map(sanitizeClient);
+  const niches = store.records
+    .filter((r) => r.collection === "funil_nichos")
+    .map((r) => ({ id: r.id, nome: String((r.value as any)?.nome || (r.value as any)?.form?.nicho || "Nicho sem nome") }));
+  const planilhas = store.records
+    .filter((r) => r.collection === "funil_planilha")
+    .slice(-5)
+    .reverse()
+    .map((r) => ({ id: r.id, values: (r.value as any)?.values || {} }));
+  res.json({ ok: true, clients, niches, planilhas });
+});
+
+app.post("/api/admin/clients", requireAdmin, (req, res) => {
+  const store = loadStore();
+  if (!Array.isArray(store.clients)) store.clients = [];
+  const body = req.body || {};
+  const id = typeof body.id === "string" && body.id.trim() ? body.id.trim() : "";
+  const name = String(body.name || "").trim();
+  const login = String(body.login || "").trim().toLowerCase();
+  const password = String(body.password || "");
+
+  if (!name || !login) {
+    res.status(400).json({ ok: false, error: "Nome e login do cliente são obrigatórios." });
+    return;
+  }
+
+  const num = (v: unknown, def = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : def;
+  };
+
+  const projection = {
+    preco: num(body.projection?.preco, 3000),
+    sobra: num(body.projection?.sobra, 1500),
+    investimentoDia: num(body.projection?.investimentoDia, 30),
+    dias: num(body.projection?.dias, 14),
+    custoConversa: num(body.projection?.custoConversa, 20),
+    fechaDe10: num(body.projection?.fechaDe10, 2),
+    metaVendas: num(body.projection?.metaVendas, 10),
+  };
+
+  const actuals = {
+    gastoReal: num(body.actuals?.gastoReal, 0),
+    visualizacoes: num(body.actuals?.visualizacoes, 0),
+    assistiram75: num(body.actuals?.assistiram75, 0),
+    visitasPerfil: num(body.actuals?.visitasPerfil, 0),
+    cliques: num(body.actuals?.cliques, 0),
+    conversasReal: num(body.actuals?.conversasReal, 0),
+    responderam: num(body.actuals?.responderam, 0),
+    propostas: num(body.actuals?.propostas, 0),
+    vendasReal: num(body.actuals?.vendasReal, 0),
+    valorVendido: num(body.actuals?.valorVendido, 0),
+    fase1Status: String(body.actuals?.fase1Status || "Rodando"),
+    fase2Status: String(body.actuals?.fase2Status || "Rodando"),
+    fase3Status: String(body.actuals?.fase3Status || "Rodando"),
+    fase4Status: String(body.actuals?.fase4Status || "Ativo"),
+  };
+
+  const now = new Date().toISOString();
+  const status = body.status === "Pausado" || body.status === "Em implantação" ? body.status : "Ativo";
+
+  if (id) {
+    const idx = store.clients.findIndex((c) => c.id === id);
+    if (idx === -1) {
+      res.status(404).json({ ok: false, error: "Cliente não encontrado." });
+      return;
+    }
+    const conflict = store.clients.find((c) => c.login === login && c.id !== id);
+    if (conflict) {
+      res.status(400).json({ ok: false, error: "Já existe outro cliente com esse login." });
+      return;
+    }
+    const existing = store.clients[idx];
+    store.clients[idx] = {
+      ...existing,
+      name,
+      login,
+      passwordHash: password.trim() ? hashPassword(password.trim()) : existing.passwordHash,
+      nicheName: String(body.nicheName || existing.nicheName || ""),
+      nicheRecordId: typeof body.nicheRecordId === "string" ? body.nicheRecordId : existing.nicheRecordId,
+      status,
+      notes: String(body.notes ?? existing.notes ?? ""),
+      projection,
+      actuals,
+      updatedAt: now,
+    };
+    saveStore(store);
+    res.json({ ok: true, client: sanitizeClient(store.clients[idx]) });
+    return;
+  }
+
+  if (!password.trim() || password.trim().length < 4) {
+    res.status(400).json({ ok: false, error: "Defina uma senha/PIN com pelo menos 4 caracteres." });
+    return;
+  }
+  if (store.clients.some((c) => c.login === login)) {
+    res.status(400).json({ ok: false, error: "Já existe um cliente com esse login." });
+    return;
+  }
+
+  const created: ClientAccount = {
+    id: crypto.randomUUID(),
+    name,
+    login,
+    passwordHash: hashPassword(password.trim()),
+    nicheName: String(body.nicheName || ""),
+    nicheRecordId: typeof body.nicheRecordId === "string" ? body.nicheRecordId : "",
+    status,
+    notes: String(body.notes || ""),
+    projection,
+    actuals,
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.clients.push(created);
+  saveStore(store);
+  res.json({ ok: true, client: sanitizeClient(created) });
+});
+
+app.delete("/api/admin/clients/:id", requireAdmin, (req, res) => {
+  const store = loadStore();
+  const id = String(req.params.id || "");
+  store.clients = (store.clients || []).filter((c) => c.id !== id);
+  saveStore(store);
+  res.json({ ok: true });
+});
+
+/* ---------- PORTAL DO CLIENTE (/cliente) ---------- */
+function requireClient(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const auth = req.headers.authorization || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  const payload = verifyToken(token);
+  if (!payload || payload.role !== "client" || typeof payload.clientId !== "string") {
+    res.status(401).json({ ok: false, error: "Sessão expirada. Faça login novamente." });
+    return;
+  }
+  (req as any).clientId = payload.clientId;
+  next();
+}
+
+app.post("/api/client/login", (req, res) => {
+  const login = String(req.body?.login || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  const store = loadStore();
+  const client = (store.clients || []).find((c) => c.login === login);
+  if (!client || !verifyPassword(password, client.passwordHash)) {
+    res.status(401).json({ ok: false, error: "Login ou senha incorretos." });
+    return;
+  }
+  const token = signToken({ role: "client", clientId: client.id });
+  res.json({ ok: true, token, client: sanitizeClient(client) });
+});
+
+app.get("/api/client/dashboard", requireClient, (req, res) => {
+  const clientId = String((req as any).clientId || "");
+  const store = loadStore();
+  const client = (store.clients || []).find((c) => c.id === clientId);
+  if (!client) {
+    res.status(404).json({ ok: false, error: "Conta não encontrada." });
+    return;
+  }
+  const nicheRecord = client.nicheRecordId
+    ? store.records.find((r) => r.id === client.nicheRecordId && r.collection === "funil_nichos")
+    : null;
+
+  res.json({
+    ok: true,
+    client: sanitizeClient(client),
+    nicheMaterials: nicheRecord ? nicheRecord.value : null,
+  });
 });
 
 /* ---------- SERVE FRONTEND IN PRODUCTION ---------- */

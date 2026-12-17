@@ -12,8 +12,10 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Users,
   Webhook,
 } from "lucide-react";
+import AdminClientsTab from "../components/AdminClientsTab";
 
 const TOKEN_STORAGE_KEY = "matrix3x_admin_token";
 
@@ -50,6 +52,7 @@ export default function SuperAdmin3x() {
   const [statusMsg, setStatusMsg] = useState("");
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<"secrets" | "clients">("secrets");
 
   const authHeaders = (t = token) => ({
     "Content-Type": "application/json",
@@ -318,6 +321,36 @@ export default function SuperAdmin3x() {
       </header>
 
       <main className="mx-auto mt-6 max-w-5xl space-y-6 px-4">
+        {/* Abas do Super Admin */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setTab("secrets")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-black transition ${
+              tab === "secrets"
+                ? "bg-[var(--blue)] text-white shadow-md"
+                : "border border-[var(--line)] bg-white text-[var(--ink)]"
+            }`}
+          >
+            <KeyRound className="h-4 w-4" /> Chaves & APIs
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("clients")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-black transition ${
+              tab === "clients"
+                ? "bg-[var(--blue)] text-white shadow-md"
+                : "border border-[var(--line)] bg-white text-[var(--ink)]"
+            }`}
+          >
+            <Users className="h-4 w-4" /> Clientes (/cliente)
+          </button>
+        </div>
+
+        {tab === "clients" ? (
+          <AdminClientsTab token={token} />
+        ) : (
+          <>
         {/* Status Cards */}
         <section className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-[24px] border border-[var(--line)] bg-white p-5 shadow-sm">
@@ -536,6 +569,8 @@ export default function SuperAdmin3x() {
             Atualizar Senha
           </button>
         </form>
+          </>
+        )}
       </main>
     </div>
   );
