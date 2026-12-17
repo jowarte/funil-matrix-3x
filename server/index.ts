@@ -7,6 +7,7 @@ import {
   decryptSecret,
   encryptSecret,
   hashPassword,
+  initStore,
   loadStore,
   maskSecret,
   saveStore,
@@ -302,6 +303,13 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-app.listen(PORT, () => {
-  console.log(`🚀 Funil Matrix 3X server rodando em http://localhost:${PORT}`);
-});
+initStore()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`🚀 Funil Matrix 3X server rodando em http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error("Erro ao inicializar banco/store:", err);
+    process.exit(1);
+  });

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { Pool } from "pg";
 
 const DATA_DIR = path.resolve(process.cwd(), "server", "data");
 const STORE_PATH = path.join(DATA_DIR, "store.json");
@@ -26,11 +27,14 @@ export interface StoreRecord {
   updatedAt: string;
 }
 
-interface StoreData {
+export interface StoreData {
   adminPasswordHash: string;
   secrets: EncryptedSecrets;
   records: StoreRecord[];
 }
+
+let pgPool: Pool | null = null;
+let cachedStore: StoreData | null = null;
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -98,28 +102,71 @@ export function maskSecret(plain: string): string {
   return `${plain.slice(0, 4)}••••${plain.slice(-4)}`;
 }
 
-export function loadStore(): StoreData {
+function createDefaultStore(): StoreData {
+  const initialPass = process.env.MATRIX3X_ADMIN_PASS || "admin3x";
+  return {
+    adminPasswordHash: hashPassword(initialPass),
+    secrets: {
+      aiProvider: "openai",
+      aiModel: "gpt-4o-mini",
+      webhookUrl: "",
+      customPrompt: "",
+    },
+    records: [],
+  };
+}
+
+export async function initStore(): Promise<void> {
+  const dbUrl = process.env.DATABASE_URL;
+  if (dbUrl) {
+    pgPool = new Pool({ connectionString: dbUrl });
+    await pgPool.query(`
+      CREATE TABLE IF NOT EXISTS matrix3x_store (
+        id INTEGER PRIMARY KEY,
+        data JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    const res = await pgPool.query("SELECT data FROM matrix3x_store WHERE id = 1");
+    if (res.rows.length > 0) {
+      cachedStore = res.rows[0].data as StoreData;
+    } else {
+      cachedStore = createDefaultStore();
+      await pgPool.query("INSERT INTO matrix3x_store (id, data) VALUES (1, $1)", [cachedStore]);
+    }
+    console.log("🗄️  Conectado ao PostgreSQL (DATABASE_URL)");
+    return;
+  }
+
   ensureDataDir();
   if (!fs.existsSync(STORE_PATH)) {
-    const initialPass = process.env.MATRIX3X_ADMIN_PASS || "admin3x";
-    const initial: StoreData = {
-      adminPasswordHash: hashPassword(initialPass),
-      secrets: {
-        aiProvider: "openai",
-        aiModel: "gpt-4o-mini",
-        webhookUrl: "",
-        customPrompt: "",
-      },
-      records: [],
-    };
-    fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), "utf8");
-    return initial;
+    cachedStore = createDefaultStore();
+    fs.writeFileSync(STORE_PATH, JSON.stringify(cachedStore, null, 2), "utf8");
+  } else {
+    cachedStore = JSON.parse(fs.readFileSync(STORE_PATH, "utf8")) as StoreData;
   }
-  const raw = fs.readFileSync(STORE_PATH, "utf8");
-  return JSON.parse(raw) as StoreData;
+}
+
+export function loadStore(): StoreData {
+  if (cachedStore) return cachedStore;
+  ensureDataDir();
+  if (!fs.existsSync(STORE_PATH)) {
+    cachedStore = createDefaultStore();
+    fs.writeFileSync(STORE_PATH, JSON.stringify(cachedStore, null, 2), "utf8");
+    return cachedStore;
+  }
+  cachedStore = JSON.parse(fs.readFileSync(STORE_PATH, "utf8")) as StoreData;
+  return cachedStore;
 }
 
 export function saveStore(data: StoreData): void {
+  cachedStore = data;
+  if (pgPool) {
+    pgPool
+      .query("UPDATE matrix3x_store SET data = $1, updated_at = NOW() WHERE id = 1", [data])
+      .catch((err) => console.error("Erro ao salvar no PostgreSQL:", err));
+    return;
+  }
   ensureDataDir();
   fs.writeFileSync(STORE_PATH, JSON.stringify(data, null, 2), "utf8");
 }
