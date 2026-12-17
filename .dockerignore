@@ -1,0 +1,7 @@
+node_modules
+dist
+server/data
+.git
+.env
+.env.*
+Funil+Matrix+3x+Completo.tar.gz
